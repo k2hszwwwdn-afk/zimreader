@@ -19,6 +19,7 @@ from PySide6.QtCore import (
     QSettings,
     QTimer,
     QUrl,
+    QVariantAnimation,
     Qt,
 )
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPalette, QPen, QPolygonF
@@ -58,6 +59,9 @@ ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 0.5, 3.0, 0.1
 BUTTON_SIZE = 68
 BUTTON_GAP = 14
 EDGE_MARGIN = 28
+CONTROLS_ZONE = 160  # px from the bottom edge that reveal the controls
+CONTROLS_FADE_MS = 250
+CONTROLS_HIDE_DELAY_MS = 250
 
 # Applied before the page's own styles so archived pages get the dark theme without a white flash.
 PAGE_STYLE_JS = """
@@ -282,6 +286,25 @@ class Viewer(QWidget):
         self.fullscreen_btn.clicked.connect(self.on_fullscreen)
         self.bookmark_btn.clicked.connect(self._add_bookmark)
 
+        # Controls stay hidden until the mouse reaches the bottom edge, then fade in and out.
+        self._controls = [self.back_btn, self.forward_btn, self.zoom_out_btn, self.zoom_in_btn,
+                          self.home_btn, self.fullscreen_btn, self.bookmark_btn]
+        self._controls_fx = []
+        for button in self._controls:
+            effect = QGraphicsOpacityEffect(button)
+            effect.setOpacity(0.0)
+            button.setGraphicsEffect(effect)
+            self._controls_fx.append(effect)
+        self._controls_visible = False
+        self._controls_fade = QVariantAnimation(self)
+        self._controls_fade.setDuration(CONTROLS_FADE_MS)
+        self._controls_fade.valueChanged.connect(self._apply_controls_opacity)
+        self._controls_hide = QTimer(self)
+        self._controls_hide.setSingleShot(True)
+        self._controls_hide.setInterval(CONTROLS_HIDE_DELAY_MS)
+        self._controls_hide.timeout.connect(lambda: self._set_controls_visible(False))
+        self.setMouseTracking(True)
+
         self.toast = QLabel("Bookmark Added", self)
         pal = self.palette()
         self.toast.setStyleSheet(
@@ -323,6 +346,16 @@ class Viewer(QWidget):
         self.profile.removeUrlSchemeHandler(self.handler)
 
     def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Type.MouseMove, QEvent.Type.Leave) and obj is not self:
+            if event.type() == QEvent.Type.Leave:
+                self._controls_hide.start()
+            else:
+                y = obj.mapTo(self, event.position().toPoint()).y()
+                if y >= self.height() - CONTROLS_ZONE:
+                    self._set_controls_visible(True)
+                else:
+                    self._controls_hide.start()
+            return False
         if obj is self.view and event.type() == QEvent.Type.KeyPress:
             key = event.key()
             alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
@@ -358,9 +391,38 @@ class Viewer(QWidget):
         self.toast.adjustSize()
         self.toast.move((w - self.toast.width()) // 2, EDGE_MARGIN)
 
+    def leaveEvent(self, event):
+        self._controls_hide.start()
+        super().leaveEvent(event)
+
+    def _set_controls_visible(self, visible):
+        if visible:
+            self._controls_hide.stop()
+        if visible == self._controls_visible:
+            return
+        self._controls_visible = visible
+        self._controls_fade.stop()
+        self._controls_fade.setStartValue(self._controls_fx[0].opacity())
+        self._controls_fade.setEndValue(1.0 if visible else 0.0)
+        self._controls_fade.start()
+
+    def _apply_controls_opacity(self, value):
+        for effect in self._controls_fx:
+            effect.setOpacity(float(value))
+
+    def _watch_mouse(self):
+        self.view.setMouseTracking(True)
+        for widget in self.view.findChildren(QWidget):
+            if widget.property("zr_watched"):
+                continue
+            widget.setProperty("zr_watched", True)
+            widget.setMouseTracking(True)
+            widget.installEventFilter(self)
+
     def _on_load_finished(self, ok):
         if not ok:
             return
+        self._watch_mouse()
         self._update_buttons()
         if self._restore:
             self.view.setZoomFactor(self._restore.get("zoom", 1.0))

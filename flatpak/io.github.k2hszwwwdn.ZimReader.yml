@@ -1,4 +1,6 @@
 app-id: io.github.k2hszwwwdn.ZimReader
+base: io.qt.PySide.BaseApp
+base-version: '6.11'
 runtime: org.kde.Platform
 runtime-version: '6.11'
 sdk: org.kde.Sdk
@@ -9,20 +11,14 @@ finish-args:
   - --socket=fallback-x11
   - --device=dri
 modules:
-  - name: krb5
-    buildsystem: autotools
-    subdir: src
-    sources:
-      - type: archive
-        url: https://kerberos.org/dist/krb5/1.22/krb5-1.22.1.tar.gz
-        sha256: 1a8832b8cad923ebbf1394f67e2efcf41e3a49f460285a66e35adec8fa0053af
-  - name: python-deps
+  - name: libzim
     buildsystem: simple
-    build-options:
-      build-args:
-        - --share=network
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/52/bd/a87402490110377c1411ef83b802f64ac1cc76ab7654ce1802a8b42ac9a7/libzim-4.1.0-cp311-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+        sha256: cd26c60e90a2d7f619a6db98e89892d1f429cdbb80d47a4318a659b1d985db1f
     build-commands:
-      - pip3 install --prefix=/app --no-cache-dir PySide6 libzim
+      - pip3 install --prefix=/app --no-deps ./libzim-*.whl
   - name: zimreader
     buildsystem: simple
     sources:

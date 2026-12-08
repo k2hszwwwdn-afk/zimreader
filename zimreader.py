@@ -22,7 +22,7 @@ from PySide6.QtCore import (
     QVariantAnimation,
     Qt,
 )
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPalette, QPen, QPolygonF
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QIcon, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWebEngineCore import (
     QWebEnginePage,
     QWebEngineProfile,
@@ -302,7 +302,7 @@ class Viewer(QWidget):
         self._controls_hide = QTimer(self)
         self._controls_hide.setSingleShot(True)
         self._controls_hide.setInterval(CONTROLS_HIDE_DELAY_MS)
-        self._controls_hide.timeout.connect(lambda: self._set_controls_visible(False))
+        self._controls_hide.timeout.connect(self._hide_if_outside_zone)
         self.setMouseTracking(True)
 
         self.toast = QLabel("Bookmark Added", self)
@@ -347,14 +347,7 @@ class Viewer(QWidget):
 
     def eventFilter(self, obj, event):
         if event.type() in (QEvent.Type.MouseMove, QEvent.Type.Leave) and obj is not self:
-            if event.type() == QEvent.Type.Leave:
-                self._controls_hide.start()
-            else:
-                y = obj.mapTo(self, event.position().toPoint()).y()
-                if y >= self.height() - CONTROLS_ZONE:
-                    self._set_controls_visible(True)
-                else:
-                    self._controls_hide.start()
+            self._update_controls_for_cursor()
             return False
         if obj is self.view and event.type() == QEvent.Type.KeyPress:
             key = event.key()
@@ -394,6 +387,20 @@ class Viewer(QWidget):
     def leaveEvent(self, event):
         self._controls_hide.start()
         super().leaveEvent(event)
+
+    def _cursor_in_zone(self):
+        pos = self.mapFromGlobal(QCursor.pos())
+        return self.rect().contains(pos) and pos.y() >= self.height() - CONTROLS_ZONE
+
+    def _update_controls_for_cursor(self):
+        if self._cursor_in_zone():
+            self._set_controls_visible(True)
+        else:
+            self._controls_hide.start()
+
+    def _hide_if_outside_zone(self):
+        if not self._cursor_in_zone():
+            self._set_controls_visible(False)
 
     def _set_controls_visible(self, visible):
         if visible:

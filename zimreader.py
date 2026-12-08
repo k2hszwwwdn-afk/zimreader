@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""ZIM Reader: shows ZIM archives as paged books with glass controls."""
-import json
+"""ZIM Reader: browses ZIM archives like a web browser, with glass controls."""
 import os
 import sys
 from urllib.parse import unquote
@@ -22,6 +21,7 @@ from PySide6.QtGui import (
 from PySide6.QtWebEngineCore import (
     QWebEnginePage,
     QWebEngineProfile,
+    QWebEngineScript,
     QWebEngineUrlRequestJob,
     QWebEngineUrlScheme,
     QWebEngineUrlSchemeHandler,
@@ -43,42 +43,36 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ICON = os.path.join(HERE, "zimreader.svg")
 SCHEME = "zim"
 PAPER = QColor(22, 25, 37)  # Sweet dark background
-MARGIN = 72  # page side margin in px
 LENS_SAMPLE = 0.7  # fraction of the button's width sampled behind it; smaller = more magnification
 SETTINGS = QSettings("zimreader", "ZIM Reader")
 
-# Turns the article into one tall multi-column layout. Each column is one
-# page exactly as wide as the window, so scrolling by innerWidth turns a page.
-LAYOUT_JS = """
-(function (target) {
-  if (!document.getElementById('zb-style')) {
+# Applied before the page's own styles so archived pages get the dark theme without a white flash.
+PAGE_STYLE_JS = """
+(function () {
+  function apply() {
     var s = document.createElement('style');
-    s.id = 'zb-style';
+    s.id = 'zr-style';
     s.textContent =
-      'html,body{height:100%!important;margin:0!important;overflow:hidden!important;background:#161925!important;}' +
-      '#zb{position:absolute;left:0;top:0;width:100vw;height:100vh;box-sizing:border-box;' +
-      'padding:56px 72px 56px 72px;column-width:calc(100vw - 144px);column-gap:144px;column-fill:auto;' +
-      'font-family:Georgia,"Noto Serif",serif;font-size:19px;line-height:1.6;color:#d9dde8;}' +
-      '#zb img{max-width:100%!important;height:auto!important;}' +
-      '#zb,#zb *{background-color:transparent!important;background-image:none!important;box-shadow:none!important;max-width:none!important;color:inherit!important;}' +
-      '#zb{color:#d9dde8!important;}' +
-      '#zb img{max-width:100%!important;height:auto!important;}' +
-      '#zb a{color:#d58cff!important;}' +
-      'html{scroll-behavior:auto!important;}';
-    document.head.appendChild(s);
+      'html,body{background:#161925!important;}' +
+      'body{color:#d9dde8!important;font-family:Georgia,"Noto Serif",serif;font-size:19px;line-height:1.6;' +
+      'margin:0!important;padding:56px 72px 120px 72px!important;box-sizing:border-box;}' +
+      'body *{background-color:transparent!important;background-image:none!important;box-shadow:none!important;' +
+      'color:inherit!important;}' +
+      'body img{max-width:100%!important;height:auto!important;}' +
+      'body a{color:#d58cff!important;}';
+    (document.head || document.documentElement).appendChild(s);
   }
-  var w = document.getElementById('zb');
-  if (!w) {
-    w = document.createElement('div');
-    w.id = 'zb';
-    while (document.body.firstChild) w.appendChild(document.body.firstChild);
-    document.body.appendChild(w);
+  if (document.documentElement) {
+    apply();
+  } else {
+    new MutationObserver(function (_records, observer) {
+      if (document.documentElement) {
+        observer.disconnect();
+        apply();
+      }
+    }).observe(document, {childList: true, subtree: true});
   }
-  var pages = Math.max(1, Math.ceil(w.scrollWidth / window.innerWidth));
-  var page = Math.min(Math.max(0, target), pages - 1);
-  window.scrollTo({left: page * window.innerWidth, top: 0, behavior: 'instant'});
-  return pages + ',' + page;
-})(__TARGET__);
+})();
 """
 
 
@@ -116,19 +110,25 @@ class ZimSchemeHandler(QWebEngineUrlSchemeHandler):
 class ReaderPage(QWebEnginePage):
     def __init__(self, viewer, profile):
         super().__init__(profile, viewer)
-        self.viewer = viewer
         self.setBackgroundColor(PAPER)
+        style = QWebEngineScript()
+        style.setName("zr-style")
+        style.setSourceCode(PAGE_STYLE_JS)
+        style.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+        style.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+        style.setRunsOnSubFrames(False)
+        self.scripts().insert(style)
 
     def acceptNavigationRequest(self, url, nav_type, is_main_frame):
         if url.scheme() == SCHEME:
-            return self.viewer.on_navigate(url, nav_type, is_main_frame)
+            return True
         if url.scheme() in ("http", "https", "mailto"):
             QDesktopServices.openUrl(url)
         return False
 
 
 class GlassButton(QAbstractButton):
-    """Round liquid-glass button with a drawn glyph: left, right, or home."""
+    """Round liquid-glass button that magnifies the page behind it; glyph: left, right, or home."""
 
     SIZE = 68
 
@@ -205,39 +205,30 @@ class GlassButton(QAbstractButton):
 
 
 class Viewer(QWidget):
-    """Displays one ZIM archive as paged book pages with glass controls."""
+    """Shows one ZIM archive as a web page with browser-style back/forward and glass controls."""
 
     def __init__(self, path, on_home, parent=None):
         super().__init__(parent)
         self.archive = libzim.Archive(path)
         self.on_home = on_home
-        self.page_index = 0
-        self.page_count = 1
-        self.history = []
-        self._pending_page = None
-        self._loaded = False
 
         self.profile = QWebEngineProfile.defaultProfile()
         self.handler = ZimSchemeHandler(self.archive, self)
         self.profile.installUrlSchemeHandler(SCHEME.encode(), self.handler)
 
         self.view = QWebEngineView(self)
-        self.web_page = ReaderPage(self, self.profile)
-        self.view.setPage(self.web_page)
+        self.view.setPage(ReaderPage(self, self.profile))
         self.view.loadFinished.connect(self._on_load_finished)
 
         self.left_btn = GlassButton("left", self)
         self.right_btn = GlassButton("right", self)
         self.home_btn = GlassButton("home", self)
-        self.left_btn.clicked.connect(self.turn_back)
-        self.right_btn.clicked.connect(self.turn_forward)
+        self.left_btn.clicked.connect(self._go_back)
+        self.right_btn.clicked.connect(self._go_forward)
         self.home_btn.clicked.connect(self.on_home)
 
-        # Key and wheel events go to the web view, so intercept them there.
+        # Keys and wheel events go to the web view, so watch them there.
         self.view.installEventFilter(self)
-        self._wheel_cooldown = QTimer(self)
-        self._wheel_cooldown.setSingleShot(True)
-        self._wheel_cooldown.setInterval(350)
         self._backdrop_timer = QTimer(self)
         self._backdrop_timer.setSingleShot(True)
         self._backdrop_timer.setInterval(150)
@@ -262,35 +253,25 @@ class Viewer(QWidget):
     def eventFilter(self, obj, event):
         if obj is self.view and event.type() == QEvent.Type.KeyPress:
             key = event.key()
-            if key == Qt.Key.Key_Left:
-                self.turn_back()
-                return True
-            if key == Qt.Key.Key_Right:
-                self.turn_forward()
-                return True
+            alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
             if key == Qt.Key.Key_Escape:
                 self.on_home()
                 return True
-        if obj is self.view and event.type() == QEvent.Type.Wheel:
-            delta = event.angleDelta()
-            step = delta.y() or delta.x()
-            if step and not self._wheel_cooldown.isActive():
-                if step < 0:
-                    self.turn_forward()
-                else:
-                    self.turn_back()
-                self._wheel_cooldown.start()
-            return True
+            if alt and key == Qt.Key.Key_Left:
+                self._go_back()
+                return True
+            if alt and key == Qt.Key.Key_Right:
+                self._go_forward()
+                return True
+        if obj is self.view and event.type() in (QEvent.Type.KeyPress, QEvent.Type.Wheel):
+            self._schedule_backdrop()
         return super().eventFilter(obj, event)
 
-    def _schedule_backdrop(self):
-        self._backdrop_timer.start()
+    def _go_back(self):
+        self.view.history().back()
 
-    def _refresh_backdrop(self):
-        snapshot = self.view.grab()
-        for btn in (self.left_btn, self.right_btn, self.home_btn):
-            btn.backdrop = snapshot
-            btn.update()
+    def _go_forward(self):
+        self.view.history().forward()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -301,77 +282,25 @@ class Viewer(QWidget):
         self.left_btn.move(m, y)
         self.right_btn.move(self.width() - s - m, y)
         self.home_btn.move((self.width() - s) // 2, y)
-        if self._loaded:
-            self._run_layout()
-
-    def on_navigate(self, url, nav_type, is_main_frame):
-        """Called for every zim:// navigation; returns whether WebEngine should load it."""
-        if nav_type != QWebEnginePage.NavigationType.NavigationTypeLinkClicked or not is_main_frame:
-            return True
-        current = self.view.url()
-        without_frag = QUrl.UrlFormattingOption.RemoveFragment
-        if url.fragment() and url.adjusted(without_frag) == current.adjusted(without_frag):
-            self._jump_to_anchor(url.fragment())
-            return False
-        self.history.append((current, self.page_index))
-        self._loaded = False
-        return True
-
-    def _on_load_finished(self, ok):
-        if not ok:
-            return
-        self._loaded = True
-        self.page_index = self._pending_page if self._pending_page is not None else 0
-        self._pending_page = None
-        self._run_layout()
-
-    def _run_layout(self):
-        js = LAYOUT_JS.replace("__TARGET__", str(self.page_index))
-        self.view.page().runJavaScript(js, self._on_layout)
-
-    def _on_layout(self, result):
-        pages, index = (int(v) for v in str(result).split(","))
-        self.page_count = max(1, pages)
-        self.page_index = index
-        self._update_buttons()
         self._schedule_backdrop()
 
-    def _scroll_to_page(self):
-        self.view.page().runJavaScript(
-            f"window.scrollTo({{left: {self.page_index} * window.innerWidth, top: 0, behavior: 'instant'}});")
-        self._schedule_backdrop()
-
-    def _go_to_page(self, index):
-        self.page_index = min(max(index, 0), self.page_count - 1)
-        self._scroll_to_page()
+    def _on_load_finished(self, _ok):
         self._update_buttons()
-
-    def _jump_to_anchor(self, fragment):
-        js = (
-            "(function(){var id=" + json.dumps(fragment) + ";"
-            "var el=document.getElementById(id)||document.getElementsByName(id)[0];"
-            "if(!el)return -1;"
-            "var r=el.getBoundingClientRect();"
-            "return Math.floor((r.left+window.scrollX)/window.innerWidth);})();"
-        )
-        self.view.page().runJavaScript(js, lambda p: self._go_to_page(p) if p is not None and p >= 0 else None)
-
-    def turn_forward(self):
-        if self.page_index < self.page_count - 1:
-            self._go_to_page(self.page_index + 1)
-
-    def turn_back(self):
-        if self.page_index > 0:
-            self._go_to_page(self.page_index - 1)
-        elif self.history:
-            url, index = self.history.pop()
-            self._pending_page = index
-            self._loaded = False
-            self.view.load(url)
+        self._schedule_backdrop()
 
     def _update_buttons(self):
-        self.left_btn.setEnabled(self.page_index > 0 or bool(self.history))
-        self.right_btn.setEnabled(self.page_index < self.page_count - 1)
+        history = self.view.history()
+        self.left_btn.setEnabled(history.canGoBack())
+        self.right_btn.setEnabled(history.canGoForward())
+
+    def _schedule_backdrop(self):
+        self._backdrop_timer.start()
+
+    def _refresh_backdrop(self):
+        snapshot = self.view.grab()
+        for btn in (self.left_btn, self.right_btn, self.home_btn):
+            btn.backdrop = snapshot
+            btn.update()
 
 
 class MainWindow(QMainWindow):

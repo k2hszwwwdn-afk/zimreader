@@ -72,8 +72,21 @@ PAGE_STYLE_JS = """
       'body *{background-color:transparent!important;background-image:none!important;box-shadow:none!important;' +
       'color:inherit!important;}' +
       'body img{max-width:100%!important;height:auto!important;}' +
-      'body a{color:#d58cff!important;}';
+      'body a{color:#d58cff!important;}' +
+      '::-webkit-scrollbar{width:12px;background:transparent;}' +
+      '::-webkit-scrollbar-track{background:transparent;}' +
+      '::-webkit-scrollbar-thumb{background:rgba(197,14,210,0.75);border-radius:6px;' +
+      'border:3px solid transparent;background-clip:padding-box;opacity:0;transition:opacity 0.35s ease;}' +
+      'html.zr-scrolling::-webkit-scrollbar-thumb{opacity:1;}';
     (document.head || document.documentElement).appendChild(s);
+    var hideTimer = null;
+    window.addEventListener('scroll', function () {
+      document.documentElement.classList.add('zr-scrolling');
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(function () {
+        document.documentElement.classList.remove('zr-scrolling');
+      }, 800);
+    }, {passive: true});
   }
   if (document.documentElement) {
     apply();

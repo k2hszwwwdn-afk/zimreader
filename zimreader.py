@@ -57,7 +57,9 @@ ICON = os.path.join(HERE, "zimreader.svg")
 SCHEME = "zim"
 PAPER = QColor(22, 25, 37)  # Sweet dark background behind articles
 SETTINGS = QSettings("zimreader", "ZIM Reader")
-BOOKMARKS_FILE = os.path.expanduser("~/.local/state/zimreader/bookmarks.json")
+DATA_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "zimreader")
+BOOKMARKS_FILE = os.path.join(DATA_DIR, "bookmarks.json")
+IN_FLATPAK = bool(os.environ.get("FLATPAK_ID"))
 ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 0.5, 3.0, 0.1
 BUTTON_SIZE = 68
 BUTTON_GAP = 14
@@ -605,6 +607,17 @@ class MainWindow(QMainWindow):
         bookmarks_btn = QPushButton("Bookmarks")
         bookmarks_btn.clicked.connect(self.show_bookmarks)
 
+        layout.addWidget(title)
+        layout.addWidget(bookmarks_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+        if IN_FLATPAK:
+            # The sandbox only grants access to files chosen through the system file dialog.
+            choose_btn = QPushButton("Choose a ZIM file…")
+            choose_btn.clicked.connect(self.choose_file)
+            layout.addWidget(choose_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+            layout.addStretch(1)
+            self.dialog = None
+            return page
+
         self.dialog = QFileDialog(page)
         self.dialog.setWindowFlags(Qt.WindowType.Widget)
         self.dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
@@ -616,11 +629,16 @@ class MainWindow(QMainWindow):
         # Embedded dialogs hide themselves on accept/reject; keep the picker on screen.
         self.dialog.finished.connect(lambda _result: self.dialog.show())
 
-        layout.addWidget(title)
-        layout.addWidget(bookmarks_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self.dialog, 1)
         self.dialog.show()
         return page
+
+    def choose_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Choose a ZIM file", SETTINGS.value("lastDir", os.path.expanduser("~")),
+            "ZIM files (*.zim);;All files (*)")
+        if path:
+            self.open_zim(path)
 
     def show_bookmarks(self):
         self.bookmarks_page.refresh()

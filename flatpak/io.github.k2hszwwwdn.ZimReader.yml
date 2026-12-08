@@ -8,7 +8,6 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
-  - --filesystem=home
 modules:
   - name: krb5
     buildsystem: autotools

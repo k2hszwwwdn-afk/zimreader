@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
-"""ZIM Reader: browses ZIM archives like a web browser, with glass controls."""
+"""ZIM Reader: browses ZIM archives like a web browser, with glass controls and bookmarks."""
+import json
 import os
 import sys
+import time
 from urllib.parse import unquote
 
 import libzim
-from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPointF, QRectF, QSettings, QUrl, Qt
-from PySide6.QtGui import (
-    QColor,
-    QDesktopServices,
-    QIcon,
-    QPainter,
-    QPalette,
-    QPen,
-    QPolygonF,
+from PySide6.QtCore import (
+    QBuffer,
+    QByteArray,
+    QDateTime,
+    QEvent,
+    QIODevice,
+    QPointF,
+    QPropertyAnimation,
+    QRectF,
+    QSettings,
+    QTimer,
+    QUrl,
+    Qt,
 )
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWebEngineCore import (
     QWebEnginePage,
     QWebEngineProfile,
@@ -28,9 +35,14 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
     QFileDialog,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -39,8 +51,13 @@ from PySide6.QtWidgets import (
 HERE = os.path.dirname(os.path.abspath(__file__))
 ICON = os.path.join(HERE, "zimreader.svg")
 SCHEME = "zim"
-PAPER = QColor(22, 25, 37)  # Sweet dark background
+PAPER = QColor(22, 25, 37)  # Sweet dark background behind articles
 SETTINGS = QSettings("zimreader", "ZIM Reader")
+BOOKMARKS_FILE = os.path.expanduser("~/.local/state/zimreader/bookmarks.json")
+ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 0.5, 3.0, 0.1
+BUTTON_SIZE = 68
+BUTTON_GAP = 14
+EDGE_MARGIN = 28
 
 # Applied before the page's own styles so archived pages get the dark theme without a white flash.
 PAGE_STYLE_JS = """
@@ -70,6 +87,22 @@ PAGE_STYLE_JS = """
   }
 })();
 """
+
+
+def read_bookmarks():
+    try:
+        with open(BOOKMARKS_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def add_bookmark(entry):
+    items = read_bookmarks()
+    items.append(entry)
+    os.makedirs(os.path.dirname(BOOKMARKS_FILE), exist_ok=True)
+    with open(BOOKMARKS_FILE, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=2)
 
 
 class ZimSchemeHandler(QWebEngineUrlSchemeHandler):
@@ -124,13 +157,14 @@ class ReaderPage(QWebEnginePage):
 
 
 class GlassButton(QAbstractButton):
-    """Round liquid-glass button that magnifies the page behind it; glyph: left, right, or home."""
+    """Round button drawn in the desktop palette, with a drawn glyph."""
 
-    SIZE = 68
+    SIZE = BUTTON_SIZE
 
-    def __init__(self, glyph, parent=None):
+    def __init__(self, glyph, tooltip="", parent=None):
         super().__init__(parent)
         self.glyph = glyph
+        self.setToolTip(tooltip)
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -156,19 +190,40 @@ class GlassButton(QAbstractButton):
         p.setPen(QPen(accent if self.underMouse() else fill.lighter(140), 1.5))
         p.setBrush(fill)
         p.drawEllipse(r)
-        c = r.center()
-        self._draw_glyph(p, c, glyph_color)
+        self._draw_glyph(p, r.center(), glyph_color)
         p.end()
 
     def _draw_glyph(self, p, c, color):
-        p.setPen(QPen(color, 3.2, Qt.PenStyle.SolidLine,
-                      Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        if self.glyph == "left":
-            p.drawPolyline(QPolygonF([QPointF(c.x() + 6, c.y() - 12), QPointF(c.x() - 6, c.y()),
-                                      QPointF(c.x() + 6, c.y() + 12)]))
-        elif self.glyph == "right":
-            p.drawPolyline(QPolygonF([QPointF(c.x() - 6, c.y() - 12), QPointF(c.x() + 6, c.y()),
-                                      QPointF(c.x() - 6, c.y() + 12)]))
+        p.setPen(QPen(color, 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        g = self.glyph
+        if g in ("left", "right"):
+            s = -1 if g == "left" else 1
+            p.drawPolyline(QPolygonF([QPointF(c.x() - s * 6, c.y() - 12), QPointF(c.x() + s * 6, c.y()),
+                                      QPointF(c.x() - s * 6, c.y() + 12)]))
+        elif g in ("zoom_in", "zoom_out"):
+            p.drawEllipse(QPointF(c.x() - 3, c.y() - 3), 9, 9)
+            p.drawLine(QPointF(c.x() + 4, c.y() + 4), QPointF(c.x() + 12, c.y() + 12))
+            p.drawLine(QPointF(c.x() - 7, c.y() - 3), QPointF(c.x() + 1, c.y() - 3))
+            if g == "zoom_in":
+                p.drawLine(QPointF(c.x() - 3, c.y() - 7), QPointF(c.x() - 3, c.y() + 1))
+        elif g in ("fullscreen", "exit_fullscreen"):
+            enter = g == "fullscreen"
+            for sx in (-1, 1):
+                for sy in (-1, 1):
+                    if enter:
+                        corner = QPointF(c.x() + sx * 12, c.y() + sy * 12)
+                        a = QPointF(corner.x() - sx * 6, corner.y())
+                        b = QPointF(corner.x(), corner.y() - sy * 6)
+                    else:
+                        corner = QPointF(c.x() + sx * 6, c.y() + sy * 6)
+                        a = QPointF(corner.x() + sx * 6, corner.y())
+                        b = QPointF(corner.x(), corner.y() + sy * 6)
+                    p.drawPolyline(QPolygonF([a, corner, b]))
+        elif g == "bookmark":
+            p.drawPolygon(QPolygonF([QPointF(c.x() - 9, c.y() - 13), QPointF(c.x() + 9, c.y() - 13),
+                                     QPointF(c.x() + 9, c.y() + 13), QPointF(c.x(), c.y() + 6),
+                                     QPointF(c.x() - 9, c.y() + 13)]))
         else:
             p.drawPolyline(QPolygonF([QPointF(c.x() - 14, c.y() - 1), QPointF(c.x(), c.y() - 14),
                                       QPointF(c.x() + 14, c.y() - 1)]))
@@ -179,12 +234,16 @@ class GlassButton(QAbstractButton):
 
 
 class Viewer(QWidget):
-    """Shows one ZIM archive as a web page with browser-style back/forward and glass controls."""
+    """Shows one ZIM archive as a web page with browser controls, zoom, fullscreen, and bookmarks."""
 
-    def __init__(self, path, on_home, parent=None):
+    def __init__(self, path, on_home, on_fullscreen, restore=None, parent=None):
         super().__init__(parent)
+        self.path = path
+        self.zim_name = os.path.splitext(os.path.basename(path))[0]
         self.archive = libzim.Archive(path)
         self.on_home = on_home
+        self.on_fullscreen = on_fullscreen
+        self._restore = restore
 
         self.profile = QWebEngineProfile.defaultProfile()
         self.handler = ZimSchemeHandler(self.archive, self)
@@ -193,27 +252,57 @@ class Viewer(QWidget):
         self.view = QWebEngineView(self)
         self.view.setPage(ReaderPage(self, self.profile))
         self.view.loadFinished.connect(self._on_load_finished)
-
-        self.left_btn = GlassButton("left", self)
-        self.right_btn = GlassButton("right", self)
-        self.home_btn = GlassButton("home", self)
-        self.left_btn.clicked.connect(self._go_back)
-        self.right_btn.clicked.connect(self._go_forward)
-        self.home_btn.clicked.connect(self.on_home)
-
-        # Keys and wheel events go to the web view, so watch them there.
         self.view.installEventFilter(self)
+
+        self.back_btn = GlassButton("left", "Back", self)
+        self.forward_btn = GlassButton("right", "Forward", self)
+        self.zoom_out_btn = GlassButton("zoom_out", "Zoom out", self)
+        self.zoom_in_btn = GlassButton("zoom_in", "Zoom in", self)
+        self.home_btn = GlassButton("home", "Files", self)
+        self.fullscreen_btn = GlassButton("fullscreen", "Full screen", self)
+        self.bookmark_btn = GlassButton("bookmark", "Bookmark this place", self)
+        self.back_btn.clicked.connect(self._go_back)
+        self.forward_btn.clicked.connect(self._go_forward)
+        self.zoom_out_btn.clicked.connect(lambda: self._zoom(-ZOOM_STEP))
+        self.zoom_in_btn.clicked.connect(lambda: self._zoom(ZOOM_STEP))
+        self.home_btn.clicked.connect(self.on_home)
+        self.fullscreen_btn.clicked.connect(self.on_fullscreen)
+        self.bookmark_btn.clicked.connect(self._add_bookmark)
+
+        self.toast = QLabel("Bookmark Added", self)
+        pal = self.palette()
+        self.toast.setStyleSheet(
+            f"background: {pal.color(QPalette.ColorRole.Base).name()};"
+            f"color: {pal.color(QPalette.ColorRole.Text).name()};"
+            f"border: 1px solid {pal.color(QPalette.ColorRole.Highlight).name()};"
+            "border-radius: 14px; padding: 12px 22px; font-size: 16px; font-weight: 600;"
+        )
+        self.toast.hide()
+        self._toast_effect = QGraphicsOpacityEffect(self.toast)
+        self.toast.setGraphicsEffect(self._toast_effect)
+        self._toast_fade = QPropertyAnimation(self._toast_effect, b"opacity", self)
+        self._toast_fade.setDuration(600)
+        self._toast_fade.setStartValue(1.0)
+        self._toast_fade.setEndValue(0.0)
+        self._toast_fade.finished.connect(self.toast.hide)
+        self._toast_hold = QTimer(self)
+        self._toast_hold.setSingleShot(True)
+        self._toast_hold.setInterval(3000)
+        self._toast_hold.timeout.connect(self._toast_fade.start)
 
         start = QUrl()
         start.setScheme(SCHEME)
         start.setHost("book")
-        main_path = ""
-        if self.archive.has_main_entry:
-            main = self.archive.main_entry
-            if main.is_redirect:
-                main = main.get_redirect_entry()
-            main_path = main.path
-        start.setPath("/" + main_path)
+        if restore:
+            page = restore["page"]
+        else:
+            page = ""
+            if self.archive.has_main_entry:
+                main = self.archive.main_entry
+                if main.is_redirect:
+                    main = main.get_redirect_entry()
+                page = main.path
+        start.setPath("/" + page)
         self.view.load(start)
         self._update_buttons()
 
@@ -225,7 +314,10 @@ class Viewer(QWidget):
             key = event.key()
             alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
             if key == Qt.Key.Key_Escape:
-                self.on_home()
+                if self.window().isFullScreen():
+                    self.window().showNormal()
+                else:
+                    self.on_home()
                 return True
             if alt and key == Qt.Key.Key_Left:
                 self._go_back()
@@ -235,29 +327,114 @@ class Viewer(QWidget):
                 return True
         return super().eventFilter(obj, event)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.view.setGeometry(self.rect())
+        w, h = self.width(), self.height()
+        y = h - BUTTON_SIZE - EDGE_MARGIN
+        self.back_btn.move(EDGE_MARGIN, y)
+        self.forward_btn.move(w - BUTTON_SIZE - EDGE_MARGIN, y)
+        cluster = [self.zoom_out_btn, self.zoom_in_btn, self.home_btn, self.fullscreen_btn, self.bookmark_btn]
+        total = len(cluster) * BUTTON_SIZE + (len(cluster) - 1) * BUTTON_GAP
+        x = (w - total) // 2
+        for button in cluster:
+            button.move(x, y)
+            x += BUTTON_SIZE + BUTTON_GAP
+        self.fullscreen_btn.glyph = "exit_fullscreen" if self.window().isFullScreen() else "fullscreen"
+        self.fullscreen_btn.update()
+        self.toast.adjustSize()
+        self.toast.move((w - self.toast.width()) // 2, EDGE_MARGIN)
+
+    def _on_load_finished(self, ok):
+        if not ok:
+            return
+        self._update_buttons()
+        if self._restore:
+            self.view.setZoomFactor(self._restore.get("zoom", 1.0))
+            self.view.page().runJavaScript(
+                f"window.scrollTo({{top: {int(self._restore.get('scroll', 0))}, behavior: 'instant'}});")
+            self._restore = None
+
+    def _update_buttons(self):
+        history = self.view.history()
+        self.back_btn.setEnabled(history.canGoBack())
+        self.forward_btn.setEnabled(history.canGoForward())
+
     def _go_back(self):
         self.view.history().back()
 
     def _go_forward(self):
         self.view.history().forward()
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.view.setGeometry(self.rect())
-        m = 28
-        s = GlassButton.SIZE
-        y = self.height() - s - m
-        self.left_btn.move(m, y)
-        self.right_btn.move(self.width() - s - m, y)
-        self.home_btn.move((self.width() - s) // 2, y)
+    def _zoom(self, delta):
+        zoom = min(max(self.view.zoomFactor() + delta, ZOOM_MIN), ZOOM_MAX)
+        self.view.setZoomFactor(round(zoom, 2))
 
-    def _on_load_finished(self, _ok):
-        self._update_buttons()
+    def _add_bookmark(self):
+        self.view.page().runJavaScript("JSON.stringify({y: window.scrollY})", self._save_bookmark)
 
-    def _update_buttons(self):
-        history = self.view.history()
-        self.left_btn.setEnabled(history.canGoBack())
-        self.right_btn.setEnabled(history.canGoForward())
+    def _save_bookmark(self, result):
+        try:
+            scroll = json.loads(result)["y"]
+        except (TypeError, ValueError, KeyError):
+            scroll = 0
+        url = self.view.url()
+        add_bookmark({
+            "zim": self.path,
+            "zim_name": self.zim_name,
+            "page": url.path().lstrip("/"),
+            "title": self.view.title() or url.path().lstrip("/"),
+            "scroll": scroll,
+            "zoom": self.view.zoomFactor(),
+            "created": time.time(),
+        })
+        self._show_toast()
+
+    def _show_toast(self):
+        self._toast_fade.stop()
+        self._toast_hold.stop()
+        self._toast_effect.setOpacity(1.0)
+        self.toast.adjustSize()
+        self.toast.move((self.width() - self.toast.width()) // 2, EDGE_MARGIN)
+        self.toast.show()
+        self.toast.raise_()
+        self._toast_hold.start()
+
+
+class BookmarksPage(QWidget):
+    """Lists saved bookmarks, newest first; clicking one reopens it at the saved place."""
+
+    def __init__(self, on_open, on_back, parent=None):
+        super().__init__(parent)
+        self.on_open = on_open
+        layout = QVBoxLayout(self)
+        header = QHBoxLayout()
+        back = QPushButton("← Back")
+        back.clicked.connect(on_back)
+        title = QLabel("Bookmarks")
+        title.setStyleSheet("font-size: 22px; font-weight: 600;")
+        header.addWidget(back)
+        header.addStretch(1)
+        header.addWidget(title)
+        header.addStretch(1)
+        layout.addLayout(header)
+        self.empty = QLabel("No bookmarks yet. Use the bookmark button while reading.")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.list = QListWidget()
+        self.list.itemClicked.connect(lambda item: self.on_open(item.data(Qt.ItemDataRole.UserRole)))
+        layout.addWidget(self.empty)
+        layout.addWidget(self.list, 1)
+
+    def refresh(self):
+        self.list.clear()
+        bookmarks = sorted(read_bookmarks(), key=lambda b: b.get("created", 0), reverse=True)
+        for bookmark in bookmarks:
+            when = QDateTime.fromSecsSinceEpoch(int(bookmark.get("created", 0))).toString("yyyy-MM-dd HH:mm")
+            item = QListWidgetItem(f"{bookmark['zim_name']}\n{bookmark['title']}  ·  {when}")
+            item.setData(Qt.ItemDataRole.UserRole, bookmark)
+            self.list.addItem(item)
+        self.empty.setVisible(not bookmarks)
+        self.list.setVisible(bool(bookmarks))
 
 
 class MainWindow(QMainWindow):
@@ -268,7 +445,9 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
         self.selector = self._build_selector()
+        self.bookmarks_page = BookmarksPage(self.open_bookmark, self.show_selector)
         self.stack.addWidget(self.selector)
+        self.stack.addWidget(self.bookmarks_page)
 
     def _build_selector(self):
         page = QWidget()
@@ -276,6 +455,8 @@ class MainWindow(QMainWindow):
         title = QLabel("Choose a ZIM file")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet("font-size: 22px; font-weight: 600; padding: 16px;")
+        bookmarks_btn = QPushButton("Bookmarks")
+        bookmarks_btn.clicked.connect(self.show_bookmarks)
 
         self.dialog = QFileDialog(page)
         self.dialog.setWindowFlags(Qt.WindowType.Widget)
@@ -289,15 +470,26 @@ class MainWindow(QMainWindow):
         self.dialog.finished.connect(lambda _result: self.dialog.show())
 
         layout.addWidget(title)
+        layout.addWidget(bookmarks_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self.dialog, 1)
         self.dialog.show()
         return page
 
-    def open_zim(self, path):
+    def show_bookmarks(self):
+        self.bookmarks_page.refresh()
+        self.stack.setCurrentWidget(self.bookmarks_page)
+
+    def open_bookmark(self, bookmark):
+        if not os.path.isfile(bookmark["zim"]):
+            QMessageBox.warning(self, "File not found", f"This bookmark's file is missing:\n{bookmark['zim']}")
+            return
+        self.open_zim(bookmark["zim"], restore=bookmark)
+
+    def open_zim(self, path, restore=None):
         if not path:
             return
         try:
-            viewer = Viewer(path, self.show_selector)
+            viewer = Viewer(path, self.show_selector, self.toggle_fullscreen, restore)
         except Exception as exc:
             QMessageBox.warning(self, "Could not open file", f"{path}\n\n{exc}")
             return
@@ -311,6 +503,12 @@ class MainWindow(QMainWindow):
     def show_selector(self):
         self._discard_viewer()
         self.stack.setCurrentWidget(self.selector)
+
+    def toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
 
     def _discard_viewer(self):
         if self.viewer is None:

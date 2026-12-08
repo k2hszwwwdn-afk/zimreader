@@ -58,7 +58,7 @@ LAYOUT_JS = """
     while (document.body.firstChild) w.appendChild(document.body.firstChild);
     document.body.appendChild(w);
   }
-  return Math.max(1, Math.ceil(document.documentElement.scrollWidth / window.innerWidth));
+  return Math.max(1, Math.ceil(w.scrollWidth / window.innerWidth));
 })();
 """
 

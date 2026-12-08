@@ -77,20 +77,43 @@ PAGE_STYLE_JS = """
       'color:inherit!important;}' +
       'body img{max-width:100%!important;height:auto!important;}' +
       'body a{color:#d58cff!important;}' +
-      '::-webkit-scrollbar{width:12px;background:transparent;}' +
-      '::-webkit-scrollbar-track{background:transparent;}' +
-      '::-webkit-scrollbar-thumb{background:rgba(197,14,210,0.75);border-radius:6px;' +
-      'border:3px solid transparent;background-clip:padding-box;opacity:0;transition:opacity 0.35s ease;}' +
-      'html.zr-scrolling::-webkit-scrollbar-thumb{opacity:1;}';
+      '::-webkit-scrollbar{display:none!important;}' +
+      'html{scrollbar-width:none!important;}';
     (document.head || document.documentElement).appendChild(s);
+
+    var pill = document.createElement('div');
+    pill.id = 'zr-pill';
+    pill.style.cssText =
+      'position:fixed;top:0;right:4px;width:8px;border-radius:4px;opacity:0;pointer-events:none;' +
+      'background:rgba(197,14,210,0.85);transition:opacity 0.35s ease;z-index:2147483647;';
+    document.documentElement.appendChild(pill);
+
+    function updatePill() {
+      var total = document.documentElement.scrollHeight;
+      var view = window.innerHeight;
+      if (total <= view) {
+        pill.style.display = 'none';
+        return;
+      }
+      pill.style.display = 'block';
+      var height = Math.max(40, view * view / total);
+      var travel = view - height;
+      var top = (window.scrollY / (total - view)) * travel;
+      pill.style.height = height + 'px';
+      pill.style.transform = 'translateY(' + top + 'px)';
+    }
+
     var hideTimer = null;
-    window.addEventListener('scroll', function () {
-      document.documentElement.classList.add('zr-scrolling');
+    function showPill() {
+      updatePill();
+      pill.style.opacity = '1';
       clearTimeout(hideTimer);
       hideTimer = setTimeout(function () {
-        document.documentElement.classList.remove('zr-scrolling');
+        pill.style.opacity = '0';
       }, 800);
-    }, {passive: true});
+    }
+    window.addEventListener('scroll', showPill, {passive: true});
+    window.addEventListener('resize', updatePill);
   }
   if (document.documentElement) {
     apply();

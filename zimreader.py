@@ -645,6 +645,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Could not open file", f"{path}\n\n{exc}")
             return
         SETTINGS.setValue("lastDir", os.path.dirname(path))
+        SETTINGS.setValue("lastFile", path)
         self._discard_viewer()
         self.viewer = viewer
         self.stack.addWidget(viewer)
@@ -691,6 +692,10 @@ def main():
     window.show()
     if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]):
         window.open_zim(os.path.abspath(sys.argv[1]))
+    else:
+        last_file = SETTINGS.value("lastFile", "")
+        if last_file and os.path.isfile(last_file):
+            window.open_zim(last_file)
     sys.exit(app.exec())
 
 

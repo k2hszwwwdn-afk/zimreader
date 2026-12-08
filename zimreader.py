@@ -17,6 +17,8 @@ from PySide6.QtCore import (
     QPropertyAnimation,
     QRectF,
     QSettings,
+    QSize,
+    Signal,
     QTimer,
     QUrl,
     QVariantAnimation,
@@ -36,6 +38,7 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
     QFileDialog,
+    QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
@@ -506,8 +509,47 @@ class Viewer(QWidget):
         self._toast_hold.start()
 
 
+class BookmarkCard(QFrame):
+    """One bookmark shown as a card; clicking it reopens the saved place."""
+
+    clicked = Signal(object)
+
+    def __init__(self, bookmark, parent=None):
+        super().__init__(parent)
+        self.bookmark = bookmark
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setObjectName("bookmarkCard")
+        pal = self.palette()
+        self.setStyleSheet(
+            "#bookmarkCard {"
+            f"background: {pal.color(QPalette.ColorRole.Base).name()};"
+            f"border: 1px solid {pal.color(QPalette.ColorRole.AlternateBase).name()};"
+            "border-radius: 12px; }"
+            "#bookmarkCard:hover {"
+            f"border: 1px solid {pal.color(QPalette.ColorRole.Highlight).name()}; }}"
+        )
+        when = QDateTime.fromSecsSinceEpoch(int(bookmark.get("created", 0))).toString("yyyy-MM-dd HH:mm")
+        name = QLabel(bookmark["zim_name"])
+        name.setStyleSheet("font-size: 16px; font-weight: 600; border: none;")
+        page = QLabel(bookmark["title"])
+        page.setStyleSheet(f"color: {pal.color(QPalette.ColorRole.Link).name()}; border: none;")
+        date = QLabel(when)
+        date.setStyleSheet(f"color: {pal.color(QPalette.ColorRole.Text).name()}; font-size: 12px; border: none;")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(4)
+        layout.addWidget(name)
+        layout.addWidget(page)
+        layout.addWidget(date)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.bookmark)
+        super().mouseReleaseEvent(event)
+
+
 class BookmarksPage(QWidget):
-    """Lists saved bookmarks, newest first; clicking one reopens it at the saved place."""
+    """Lists saved bookmarks as cards, newest first; clicking one reopens it at the saved place."""
 
     def __init__(self, on_open, on_back, parent=None):
         super().__init__(parent)
@@ -526,7 +568,9 @@ class BookmarksPage(QWidget):
         self.empty = QLabel("No bookmarks yet. Use the bookmark button while reading.")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.list = QListWidget()
-        self.list.itemClicked.connect(lambda item: self.on_open(item.data(Qt.ItemDataRole.UserRole)))
+        self.list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self.list.setFrameShape(QFrame.Shape.NoFrame)
+        self.list.setSpacing(10)
         layout.addWidget(self.empty)
         layout.addWidget(self.list, 1)
 
@@ -534,10 +578,12 @@ class BookmarksPage(QWidget):
         self.list.clear()
         bookmarks = sorted(read_bookmarks(), key=lambda b: b.get("created", 0), reverse=True)
         for bookmark in bookmarks:
-            when = QDateTime.fromSecsSinceEpoch(int(bookmark.get("created", 0))).toString("yyyy-MM-dd HH:mm")
-            item = QListWidgetItem(f"{bookmark['zim_name']}\n{bookmark['title']}  ·  {when}")
-            item.setData(Qt.ItemDataRole.UserRole, bookmark)
+            item = QListWidgetItem()
+            item.setSizeHint(QSize(0, 92))
             self.list.addItem(item)
+            card = BookmarkCard(bookmark)
+            card.clicked.connect(self.on_open)
+            self.list.setItemWidget(item, card)
         self.empty.setVisible(not bookmarks)
         self.list.setVisible(bool(bookmarks))
 

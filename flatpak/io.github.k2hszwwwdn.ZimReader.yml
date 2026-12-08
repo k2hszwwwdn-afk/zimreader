@@ -30,8 +30,11 @@ modules:
         path: zimreader-launcher.sh
       - type: file
         path: io.github.k2hszwwwdn.ZimReader.desktop
+      - type: file
+        path: io.github.k2hszwwwdn.ZimReader.metainfo.xml
     build-commands:
       - install -Dm755 zimreader-launcher.sh /app/bin/zimreader
       - install -Dm644 zimreader.py /app/share/zimreader/zimreader.py
       - install -Dm644 zimreader.svg /app/share/icons/hicolor/scalable/apps/io.github.k2hszwwwdn.ZimReader.svg
       - install -Dm644 io.github.k2hszwwwdn.ZimReader.desktop /app/share/applications/io.github.k2hszwwwdn.ZimReader.desktop
+      - install -Dm644 io.github.k2hszwwwdn.ZimReader.metainfo.xml /app/share/metainfo/io.github.k2hszwwwdn.ZimReader.metainfo.xml

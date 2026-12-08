@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.k2hszwwwdn.ZimReader</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>BZR</name>
+  <summary>Read ZIM archives like web pages</summary>
+  <description>
+    <p>
+      BZR opens ZIM files, the offline archive format used by Kiwix for Wikipedia, Project Gutenberg, and many other sites, and shows them like a web browser.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Browse ZIM archives with normal scrolling and links</li>
+      <li>Browser-style back and forward buttons with history</li>
+      <li>Zoom in and out, and full-screen mode</li>
+      <li>Bookmarks that reopen the exact place you saved</li>
+      <li>Reopens the last file you read</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.k2hszwwwdn.ZimReader.desktop</launchable>
+  <developer id="io.github.k2hszwwwdn">
+    <name>k2hszwwwdn-afk</name>
+  </developer>
+  <url type="homepage">https://github.com/k2hszwwwdn-afk/zimreader</url>
+  <url type="bugtracker">https://github.com/k2hszwwwdn-afk/zimreader/issues</url>
+  <categories>
+    <category>Education</category>
+  </categories>
+  <keywords>
+    <keyword>ZIM</keyword>
+    <keyword>Kiwix</keyword>
+    <keyword>Wikipedia</keyword>
+    <keyword>offline</keyword>
+    <keyword>reader</keyword>
+  </keywords>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="1.0" date="2026-12-08">
+      <description>
+        <p>First public release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -5,18 +5,15 @@ import sys
 from urllib.parse import unquote
 
 import libzim
-from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPointF, QRectF, QSettings, QTimer, QUrl, Qt
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPointF, QRectF, QSettings, QUrl, Qt
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
     QIcon,
-    QLinearGradient,
     QPainter,
-    QPainterPath,
     QPalette,
     QPen,
     QPolygonF,
-    QRadialGradient,
 )
 from PySide6.QtWebEngineCore import (
     QWebEnginePage,
@@ -43,7 +40,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ICON = os.path.join(HERE, "zimreader.svg")
 SCHEME = "zim"
 PAPER = QColor(22, 25, 37)  # Sweet dark background
-LENS_SAMPLE = 0.7  # fraction of the button's width sampled behind it; smaller = more magnification
 SETTINGS = QSettings("zimreader", "ZIM Reader")
 
 # Applied before the page's own styles so archived pages get the dark theme without a white flash.
@@ -135,55 +131,33 @@ class GlassButton(QAbstractButton):
     def __init__(self, glyph, parent=None):
         super().__init__(parent)
         self.glyph = glyph
-        self.backdrop = None  # snapshot of the page behind the button
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def paintEvent(self, _event):
+        pal = self.palette()
+        accent = pal.color(QPalette.ColorRole.Highlight)
+        fill = pal.color(QPalette.ColorRole.Button)
+        if self.isDown():
+            fill = fill.darker(115)
+        elif self.underMouse():
+            fill = QColor(
+                (fill.red() + accent.red()) // 2,
+                (fill.green() + accent.green()) // 2,
+                (fill.blue() + accent.blue()) // 2,
+            )
+        glyph_color = accent if self.underMouse() else pal.color(QPalette.ColorRole.ButtonText)
+
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         if not self.isEnabled():
             p.setOpacity(0.35)
         r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
-        lens = QPainterPath()
-        lens.addEllipse(r)
-        p.setClipPath(lens)
-
-        if self.backdrop is not None:
-            # Sample a smaller region around the button and stretch it back out: a magnifying lens.
-            dpr = self.backdrop.devicePixelRatio()
-            center = self.geometry().center()
-            side = r.width() * LENS_SAMPLE
-            src = QRectF(center.x() - side / 2, center.y() - side / 2, side, side)
-            src = QRectF(src.x() * dpr, src.y() * dpr, src.width() * dpr, src.height() * dpr)
-            p.drawPixmap(r, self.backdrop, src)
-
-        tint = 45 if self.underMouse() else 20
-        if self.isDown():
-            tint = 10
-        p.fillPath(lens, QColor(255, 255, 255, tint))
-
-        # Bright bulged rim, like the edge of a glass lens.
-        rim = QRadialGradient(r.center(), r.width() / 2)
-        rim.setColorAt(0.0, QColor(255, 255, 255, 0))
-        rim.setColorAt(0.78, QColor(255, 255, 255, 0))
-        rim.setColorAt(1.0, QColor(255, 255, 255, 120))
-        p.fillPath(lens, rim)
-
-        gloss = QLinearGradient(r.topLeft(), r.center())
-        gloss.setColorAt(0.0, QColor(255, 255, 255, 110))
-        gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
-        p.fillPath(lens, gloss)
-
-        p.setClipping(False)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 190), 1.5))
+        p.setPen(QPen(accent if self.underMouse() else fill.lighter(140), 1.5))
+        p.setBrush(fill)
         p.drawEllipse(r)
-
         c = r.center()
-        self._draw_glyph(p, QPointF(c.x() + 1, c.y() + 1), QColor(0, 0, 0, 110))
-        self._draw_glyph(p, c, QColor(245, 248, 255))
+        self._draw_glyph(p, c, glyph_color)
         p.end()
 
     def _draw_glyph(self, p, c, color):
@@ -229,14 +203,6 @@ class Viewer(QWidget):
 
         # Keys and wheel events go to the web view, so watch them there.
         self.view.installEventFilter(self)
-        # The glass buttons re-sample the page while it moves; the timer stops once scrolling settles.
-        self._backdrop_timer = QTimer(self)
-        self._backdrop_timer.setInterval(50)
-        self._backdrop_timer.timeout.connect(self._refresh_backdrop)
-        self._settle_timer = QTimer(self)
-        self._settle_timer.setSingleShot(True)
-        self._settle_timer.setInterval(500)
-        self._settle_timer.timeout.connect(self._stop_backdrop_updates)
 
         start = QUrl()
         start.setScheme(SCHEME)
@@ -267,8 +233,6 @@ class Viewer(QWidget):
             if alt and key == Qt.Key.Key_Right:
                 self._go_forward()
                 return True
-        if obj is self.view and event.type() in (QEvent.Type.KeyPress, QEvent.Type.Wheel):
-            self._schedule_backdrop()
         return super().eventFilter(obj, event)
 
     def _go_back(self):
@@ -286,32 +250,14 @@ class Viewer(QWidget):
         self.left_btn.move(m, y)
         self.right_btn.move(self.width() - s - m, y)
         self.home_btn.move((self.width() - s) // 2, y)
-        self._schedule_backdrop()
 
     def _on_load_finished(self, _ok):
         self._update_buttons()
-        self._schedule_backdrop()
 
     def _update_buttons(self):
         history = self.view.history()
         self.left_btn.setEnabled(history.canGoBack())
         self.right_btn.setEnabled(history.canGoForward())
-
-    def _schedule_backdrop(self):
-        if not self._backdrop_timer.isActive():
-            self._backdrop_timer.start()
-            self._refresh_backdrop()
-        self._settle_timer.start()
-
-    def _stop_backdrop_updates(self):
-        self._backdrop_timer.stop()
-        self._refresh_backdrop()
-
-    def _refresh_backdrop(self):
-        snapshot = self.view.grab()
-        for btn in (self.left_btn, self.right_btn, self.home_btn):
-            btn.backdrop = snapshot
-            btn.update()
 
 
 class MainWindow(QMainWindow):
@@ -375,27 +321,6 @@ class MainWindow(QMainWindow):
         self.viewer = None
 
 
-def dark_palette():
-    palette = QPalette()
-    colors = {
-        QPalette.ColorRole.Window: (22, 25, 37),
-        QPalette.ColorRole.WindowText: (220, 224, 235),
-        QPalette.ColorRole.Base: (30, 34, 51),
-        QPalette.ColorRole.AlternateBase: (47, 52, 63),
-        QPalette.ColorRole.Text: (220, 224, 235),
-        QPalette.ColorRole.Button: (47, 52, 63),
-        QPalette.ColorRole.ButtonText: (220, 224, 235),
-        QPalette.ColorRole.Highlight: (197, 14, 210),
-        QPalette.ColorRole.HighlightedText: (255, 255, 255),
-        QPalette.ColorRole.Link: (213, 140, 255),
-        QPalette.ColorRole.ToolTipBase: (30, 34, 51),
-        QPalette.ColorRole.ToolTipText: (220, 224, 235),
-    }
-    for role, rgb in colors.items():
-        palette.setColor(role, QColor(*rgb))
-    return palette
-
-
 def main():
     scheme = QWebEngineUrlScheme(SCHEME.encode())
     scheme.setFlags(
@@ -408,8 +333,6 @@ def main():
 
     app = QApplication(sys.argv)
     app.setApplicationName("ZIM Reader")
-    app.setStyle("Fusion")
-    app.setPalette(dark_palette())
     app.setWindowIcon(QIcon(ICON))
 
     window = MainWindow()

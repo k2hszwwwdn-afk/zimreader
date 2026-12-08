@@ -229,10 +229,14 @@ class Viewer(QWidget):
 
         # Keys and wheel events go to the web view, so watch them there.
         self.view.installEventFilter(self)
+        # The glass buttons re-sample the page while it moves; the timer stops once scrolling settles.
         self._backdrop_timer = QTimer(self)
-        self._backdrop_timer.setSingleShot(True)
-        self._backdrop_timer.setInterval(150)
+        self._backdrop_timer.setInterval(50)
         self._backdrop_timer.timeout.connect(self._refresh_backdrop)
+        self._settle_timer = QTimer(self)
+        self._settle_timer.setSingleShot(True)
+        self._settle_timer.setInterval(500)
+        self._settle_timer.timeout.connect(self._stop_backdrop_updates)
 
         start = QUrl()
         start.setScheme(SCHEME)
@@ -294,7 +298,14 @@ class Viewer(QWidget):
         self.right_btn.setEnabled(history.canGoForward())
 
     def _schedule_backdrop(self):
-        self._backdrop_timer.start()
+        if not self._backdrop_timer.isActive():
+            self._backdrop_timer.start()
+            self._refresh_backdrop()
+        self._settle_timer.start()
+
+    def _stop_backdrop_updates(self):
+        self._backdrop_timer.stop()
+        self._refresh_backdrop()
 
     def _refresh_backdrop(self):
         snapshot = self.view.grab()

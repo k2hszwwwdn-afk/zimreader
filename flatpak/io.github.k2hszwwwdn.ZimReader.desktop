@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=ZIM Reader
+Name=BZR
 Comment=Read ZIM archives as web pages
 Exec=zimreader %f
 Icon=io.github.k2hszwwwdn.ZimReader

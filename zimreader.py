@@ -589,7 +589,7 @@ class BookmarksPage(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("ZIM Reader")
+        self.setWindowTitle("BZR")
         self.viewer = None
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
@@ -698,7 +698,7 @@ def main():
     QWebEngineUrlScheme.registerScheme(scheme)
 
     app = QApplication(sys.argv)
-    app.setApplicationName("ZIM Reader")
+    app.setApplicationName("BZR")
     app.setWindowIcon(QIcon(ICON) if os.path.exists(ICON) else QIcon.fromTheme("io.github.k2hszwwwdn.ZimReader"))
 
     window = MainWindow()

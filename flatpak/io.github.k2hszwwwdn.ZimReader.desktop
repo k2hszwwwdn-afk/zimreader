@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ZIM Reader
+Comment=Read ZIM archives as web pages
+Exec=zimreader %f
+Icon=io.github.k2hszwwwdn.ZimReader
+Terminal=false
+Categories=Education;
+StartupWMClass=zimreader

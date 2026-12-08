@@ -681,7 +681,7 @@ def main():
 
     app = QApplication(sys.argv)
     app.setApplicationName("ZIM Reader")
-    app.setWindowIcon(QIcon(ICON))
+    app.setWindowIcon(QIcon(ICON) if os.path.exists(ICON) else QIcon.fromTheme("io.github.k2hszwwwdn.ZimReader"))
 
     window = MainWindow()
     window.resize(1100, 760)

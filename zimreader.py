@@ -514,6 +514,8 @@ class MainWindow(QMainWindow):
         viewer.setFocus()
 
     def show_selector(self):
+        if self.isFullScreen():
+            self.showNormal()
         self._discard_viewer()
         self.stack.setCurrentWidget(self.selector)
 
